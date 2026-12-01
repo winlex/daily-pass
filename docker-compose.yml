@@ -1,0 +1,62 @@
+services:
+  platform-mock:
+    build:
+      context: ./platform-mock
+    ports:
+      - "8081:8081"
+    environment:
+      MOCK_DB_PATH: /data/mock.sqlite3
+      MOCK_APPLICATION_ID: ${CARRIER_APPLICATION_ID:-APP_000123}
+      MOCK_PASSWORD: ${CARRIER_PASSWORD:-daily-pass-local-demo-password}
+      MOCK_CHARGE_STATUS: ${MOCK_CHARGE_STATUS:-S1000}
+      MOCK_AUTO_PUSH: ${MOCK_AUTO_PUSH:-true}
+      MOCK_SERVICE_CALLBACK_URL: http://service:8080/webhooks/subscription
+      MOCK_SERVICE_MO_URL: http://service:8080/webhooks/mo
+      MOCK_HTTP_TIMEOUT_SECONDS: "3"
+      PHP_CLI_SERVER_WORKERS: "4"
+    volumes:
+      - mock-data:/data
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8081/healthz') === false ? 1 : 0);"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  service:
+    build:
+      context: ./service
+    depends_on:
+      platform-mock:
+        condition: service_started
+    ports:
+      - "8080:8080"
+    environment:
+      APP_ENV: demo
+      DB_PATH: /data/service.sqlite3
+      CARRIER_BASE_URL: http://platform-mock:8081
+      CARRIER_APPLICATION_ID: ${CARRIER_APPLICATION_ID:-APP_000123}
+      CARRIER_PASSWORD: ${CARRIER_PASSWORD:-daily-pass-local-demo-password}
+      CARRIER_TIMEOUT_SECONDS: "5"
+      DAILY_AMOUNT: ${DAILY_AMOUNT:-5.00}
+      CURRENCY: ${CURRENCY:-XTS}
+      BILLING_TIMEZONE: ${BILLING_TIMEZONE:-UTC}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin-token}
+      MAX_CHARGE_ATTEMPTS: ${MAX_CHARGE_ATTEMPTS:-3}
+      RETRY_BACKOFF_SECONDS: ${RETRY_BACKOFF_SECONDS:-5,15,45}
+      GRACE_DAYS: ${GRACE_DAYS:-3}
+      SMS_SOURCE_ADDRESS: ${SMS_SOURCE_ADDRESS:-DailyPass}
+      DB_BUSY_TIMEOUT_MS: "10000"
+      PHP_CLI_SERVER_WORKERS: "4"
+    volumes:
+      - service-data:/data
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8080/healthz') === false ? 1 : 0);"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  service-data:
+  mock-data:

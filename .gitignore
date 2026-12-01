@@ -1,0 +1,7 @@
+.opencode/
+.DS_Store
+.env
+service/data/
+platform-mock/data/
+service/*.sqlite*
+platform-mock/*.sqlite*
