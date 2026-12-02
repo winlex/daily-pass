@@ -13,6 +13,15 @@ final class Time
         return $time->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
     }
 
+    public static function toMillis(\DateTimeImmutable $time): int
+    {
+        // Keep sub-second precision. A STOP at 12:00:00.900 must fence an event
+        // stamped 12:00:00.500, even though both are in the same wall-clock
+        // second. Truncating to seconds here would let that older event revive a
+        // cancelled subscription.
+        return ((int) $time->format('U')) * 1000 + ((int) $time->format('v'));
+    }
+
     public static function addSeconds(\DateTimeImmutable $time, int $seconds): \DateTimeImmutable
     {
         return $time->modify(sprintf('%+d seconds', $seconds));

@@ -176,7 +176,7 @@ $tests['F2: UNREGISTERED webhook marks INACTIVE, sends one goodbye and stops cha
         $ctx->subscriptionService->optIn('tel:1000000012');
 
         $result = $ctx->webhookService->handleSubscriptionNotification(
-            DailyPass\Tests\webhookPayload('UNREGISTERED', 'tel:1000000012', '1700000001000'),
+            DailyPass\Tests\webhookPayload('UNREGISTERED', 'tel:1000000012', '1796126401000'),
         );
 
         assertSame('S1000', $result['statusCode'], 'UNREGISTERED must reply S1000');
@@ -331,6 +331,75 @@ $tests['F4: STOP on a SUSPENDED subscriber syncs the Platform opt-out and sends 
         $ctx->dailyChargeJob->run('2026-12-01');
         assertCount(1, $ctx->carrier->debits, 'no charge after STOP on a suspended subscriber');
     });
+};
+
+$tests['F4: a delayed REGISTERED event older than STOP cannot revive the subscription'] = static function (): void {
+    $clock = new DailyPass\Tests\FrozenClock(new \DateTimeImmutable('2026-12-01T12:00:00.500000+00:00'));
+    $context = new TestContext(DailyPass\Tests\tempDbPath(), $clock);
+
+    try {
+        $subscriberId = 'tel:1000000021';
+        $context->subscriptionService->optIn($subscriberId);
+        $stop = $context->subscriptionService->optOutByUser($subscriberId);
+        assertSame(SubscriberStatus::INACTIVE, $stop['status'], 'STOP must mark INACTIVE');
+
+        // 12:00:00.400 is before the STOP at .500, but in the same wall-clock
+        // second. A seconds-truncated watermark would wrongly accept it.
+        $eventMs = (new \DateTimeImmutable('2026-12-01T12:00:00.400000+00:00'))->getTimestamp() * 1000 + 400;
+        $context->webhookService->handleSubscriptionNotification(
+            DailyPass\Tests\webhookPayload('REGISTERED', $subscriberId, (string) $eventMs),
+        );
+
+        assertSame(
+            SubscriberStatus::INACTIVE,
+            $context->subscribers->find($subscriberId)['status'],
+            'an older REGISTERED event must not reactivate after STOP',
+        );
+
+        $job = $context->dailyChargeJob->run('2026-12-01');
+        assertSame(0, $job['charged'], 'no charge after STOP');
+        assertCount(0, $context->carrier->debits, 'no debit after STOP');
+    } finally {
+        $context->cleanup();
+    }
+};
+
+$tests['F4: a delayed UNREGISTERED from the previous cycle cannot cancel a re-opt-in'] = static function (): void {
+    $clock = new DailyPass\Tests\FrozenClock(new \DateTimeImmutable('2026-12-01T12:00:00.500000+00:00'));
+    $context = new TestContext(DailyPass\Tests\tempDbPath(), $clock);
+
+    try {
+        $subscriberId = 'tel:1000000022';
+        $context->subscriptionService->optIn($subscriberId);
+        $context->subscriptionService->optOutByUser($subscriberId);
+
+        // Re-opt-in 200 ms after STOP. This must advance the event watermark.
+        $clock->advanceMillis(200);
+        $context->subscriptionService->optIn($subscriberId);
+        assertSame(
+            SubscriberStatus::ACTIVE,
+            $context->subscribers->find($subscriberId)['status'],
+            're-opt-in must be ACTIVE',
+        );
+
+        // 12:00:00.600 is after the STOP (.500) but before the re-opt-in (.700).
+        $eventMs = (new \DateTimeImmutable('2026-12-01T12:00:00.600000+00:00'))->getTimestamp() * 1000 + 600;
+        $context->webhookService->handleSubscriptionNotification(
+            DailyPass\Tests\webhookPayload('UNREGISTERED', $subscriberId, (string) $eventMs),
+        );
+
+        assertSame(
+            SubscriberStatus::ACTIVE,
+            $context->subscribers->find($subscriberId)['status'],
+            'a delayed UNREGISTERED older than the re-opt-in must be ignored',
+        );
+
+        $job = $context->dailyChargeJob->run('2026-12-01');
+        assertSame(1, $job['charged'], 'the re-opted-in subscriber must still be charged');
+        assertCount(1, $context->carrier->debits, 'exactly one debit');
+    } finally {
+        $context->cleanup();
+    }
 };
 
 $tests['Masked subscriberId is treated as an opaque stable alias'] = static function (): void {

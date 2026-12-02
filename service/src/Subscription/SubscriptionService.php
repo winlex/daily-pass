@@ -37,7 +37,9 @@ final class SubscriptionService
     public function optIn(string $msisdn): array
     {
         SubscriberId::assertUserMsisdn($msisdn);
-        $now = Time::format($this->clock->now());
+        $startedAt = $this->clock->now();
+        $startedAtMs = Time::toMillis($startedAt);
+        $now = Time::format($startedAt);
 
         $decision = $this->database->transactionImmediate(function () use ($msisdn, $now): array {
             $subscriber = $this->subscribers->find($msisdn);
@@ -83,8 +85,15 @@ final class SubscriptionService
             throw new CarrierException('Carrier rejected the opt-in: ' . $response->statusCode);
         }
 
-        $activation = $this->database->transactionImmediate(function () use ($msisdn): array {
-            return $this->subscribers->activate($msisdn, Time::format($this->clock->now()));
+        // The opt-in start time is a state watermark: a delayed REGISTERED or
+        // UNREGISTERED callback older than this request must not resurrect or
+        // cancel the new subscription.
+        $activation = $this->database->transactionImmediate(function () use ($msisdn, $startedAtMs): array {
+            return $this->subscribers->activate(
+                $msisdn,
+                Time::format($this->clock->now()),
+                $startedAtMs,
+            );
         });
 
         // The Platform's synchronous REGISTERED notification may have won the
@@ -123,7 +132,7 @@ final class SubscriptionService
                 $subscriberId,
                 Time::format($now),
                 true,
-                $now->getTimestamp() * 1000,
+                Time::toMillis($now),
             );
         });
 

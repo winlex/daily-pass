@@ -34,6 +34,11 @@ final class FrozenClock implements Clock
     {
         $this->now = $this->now->modify(sprintf('%+d seconds', $seconds));
     }
+
+    public function advanceMillis(int $milliseconds): void
+    {
+        $this->now = $this->now->modify(sprintf('%+d microseconds', $milliseconds * 1000));
+    }
 }
 
 final class FakeCarrierGateway implements CarrierGateway

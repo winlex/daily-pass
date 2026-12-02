@@ -29,7 +29,7 @@ The local demo credentials are supplied through Compose environment variables an
 - **F4 Opt-out** — `POST /webhooks/mo` handles `STOP`, marks **INACTIVE before replying/calling the Platform**, sends a goodbye SMS, and ensures later charge runs skip the subscriber.
 - **F5 Status / audit** — `GET /api/subscribers/{subscriberId}` and `GET /api/finance/charges?msisdn=...&day=YYYY-MM-DD` expose state, charges and every attempt.
 - **Platform mock** — configurable debit status (`S1000`, `E1326`, `E1308`, `E1337`, `E1318`), a per-subscriber status override, debit idempotency, SMS inbox, subscription callbacks, and MO STOP injection.
-- **Tests** — 18 fast unit tests plus 9 integration tests against the real `platform-mock` over HTTP, including restart idempotency and a real two-process opt-out/charge race test.
+- **Tests** — 20 fast unit tests plus 9 integration tests against the real `platform-mock` over HTTP, including restart idempotency and a real two-process opt-out/charge race test.
 
 ---
 
@@ -46,7 +46,7 @@ The local demo credentials are supplied through Compose environment variables an
 | `service/src/Database.php` | SQLite schema and `BEGIN IMMEDIATE` transaction helper |
 | `service/src/App.php` | HTTP routes, validation/error mapping, status and finance APIs |
 | `platform-mock/src/MockApp.php` | Configurable Platform endpoints, callbacks, MO STOP, mock state |
-| `service/tests/run.php` | 18 fast money-path tests, including the two-process race test |
+| `service/tests/run.php` | 20 fast money-path tests, including the two-process race test |
 | `service/tests/integration.php` | 9 integration tests that drive the real `platform-mock` over HTTP |
 
 ---
@@ -303,7 +303,9 @@ Coverage of the fast suite:
 15. `E1318` is classified as retryable, not permanent;
 16. amount validation accepts exactly 2 decimals and rejects junk;
 17. idempotency key is deterministic per subscriber/day and not attempt-scoped;
-18. `STOP` on a `SUSPENDED` subscriber still syncs the Platform opt-out and sends goodbye.
+18. `STOP` on a `SUSPENDED` subscriber still syncs the Platform opt-out and sends goodbye;
+19. a delayed `REGISTERED` event older than `STOP` cannot revive the subscription (millisecond-precision watermark);
+20. a delayed `UNREGISTERED` from the previous cycle cannot cancel a re-opt-in.
 
 The concurrency test starts a second PHP process and uses the real SQLite file, not a mock of the lock.
 
