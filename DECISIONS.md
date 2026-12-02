@@ -33,5 +33,6 @@ Credentials are required env vars in PHP; Compose supplies local-only demo value
 - No reconciliation call for a lost `S1000` reference (not in the supplied contract).
 - SMS is at-most-once, not retried by an outbox.
 - One global mock debit status, not per-subscriber scripting.
+- Opt-out is committed locally before the Platform call. If that call fails, the subscriber stays `INACTIVE` with `optout_sync_pending`, but the sync is retried by the next STOP, not by a background worker.
 - Admin endpoints and the status/finance views have no real auth.
 - SQLite serializes all writers while a debit is in flight, so throughput is intentionally low.

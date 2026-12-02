@@ -55,7 +55,7 @@ footer { margin-top:22px; color:var(--muted); font-size:13px; }
   <section class="card">
     <h2>Billing job</h2>
     <label for="token">Admin token</label>
-    <input id="token" type="password" placeholder="local-admin-token" autocomplete="off">
+    <input id="token" type="password" placeholder="value of ADMIN_TOKEN" autocomplete="off">
     <label><input type="checkbox" id="forceRetry" style="width:auto;margin-right:8px"> Bypass retry backoff (demo only)</label>
     <div class="row">
       <button onclick="runDaily()">Run daily charge</button>
