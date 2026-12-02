@@ -144,8 +144,12 @@ final class SubscriberRepository
             ];
         }
 
-        $wasActive = in_array($subscriber['status'], ['ACTIVE', 'PENDING'], true);
-        $pending = $wasActive && $syncPending
+        // SUSPENDED is still a live Platform subscription. A STOP from a suspended
+        // subscriber must therefore still call the Platform opt-out and send the
+        // goodbye SMS, otherwise the Platform would remain REGISTERED while we are
+        // locally INACTIVE. ACTIVE/PENDING/SUSPENDED all count as a real transition.
+        $wasSubscribed = in_array($subscriber['status'], ['ACTIVE', 'PENDING', 'SUSPENDED'], true);
+        $pending = $wasSubscribed && $syncPending
             ? 1
             : ($syncPending ? (int) $subscriber['optout_sync_pending'] : 0);
         $lastEventMs = $this->maxEventMs($subscriber, $eventMs);
@@ -161,7 +165,7 @@ final class SubscriberRepository
 
         return [
             'cycle' => (int) $subscriber['cycle'],
-            'transitioned' => $wasActive,
+            'transitioned' => $wasSubscribed,
             'existed' => true,
             'optout_sync_pending' => $pending === 1,
         ];

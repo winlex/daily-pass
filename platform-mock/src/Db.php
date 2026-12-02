@@ -79,6 +79,37 @@ final class Db
         return $this->setting('charge_status') ?? $this->config->defaultChargeStatus;
     }
 
+    /**
+     * A per-subscriber override lets the demo change one subscriber's charge
+     * result without changing the global mock status for every other ACTIVE
+     * subscriber.
+     */
+    public function chargeStatusFor(string $subscriberId): string
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT status_code FROM charge_status_overrides WHERE subscriber_id = ?'
+        );
+        $statement->execute([$subscriberId]);
+        $value = $statement->fetchColumn();
+
+        return $value === false ? $this->chargeStatus() : (string) $value;
+    }
+
+    public function setChargeStatusOverride(string $subscriberId, ?string $statusCode): void
+    {
+        if ($statusCode === null) {
+            $statement = $this->pdo->prepare('DELETE FROM charge_status_overrides WHERE subscriber_id = ?');
+            $statement->execute([$subscriberId]);
+            return;
+        }
+
+        $statement = $this->pdo->prepare(
+            'INSERT INTO charge_status_overrides (subscriber_id, status_code) VALUES (?, ?)
+             ON CONFLICT(subscriber_id) DO UPDATE SET status_code = excluded.status_code'
+        );
+        $statement->execute([$subscriberId, $statusCode]);
+    }
+
     public function autoPush(): bool
     {
         return ($this->setting('auto_push') ?? ($this->config->autoPush ? '1' : '0')) === '1';
@@ -143,9 +174,13 @@ final class Db
         $subscriptions = $this->pdo->query('SELECT * FROM subscriptions ORDER BY updated_at DESC LIMIT 50')->fetchAll();
         $debits = $this->pdo->query('SELECT * FROM debits ORDER BY updated_at DESC LIMIT 50')->fetchAll();
         $sms = $this->pdo->query('SELECT * FROM sms ORDER BY id DESC LIMIT 50')->fetchAll();
+        $overrides = $this->pdo->query(
+            'SELECT * FROM charge_status_overrides ORDER BY subscriber_id'
+        )->fetchAll();
 
         return [
             'settings' => $settings,
+            'charge_status_overrides' => $overrides,
             'subscriptions' => $subscriptions,
             'debits' => $debits,
             'sms' => $sms,
@@ -159,6 +194,7 @@ final class Db
         $this->pdo->exec('DELETE FROM subscriptions');
         $this->pdo->exec('DELETE FROM debits');
         $this->pdo->exec('DELETE FROM sms');
+        $this->pdo->exec('DELETE FROM charge_status_overrides');
         $this->pdo->exec('DELETE FROM settings');
         $this->seedSettings();
     }
@@ -194,6 +230,11 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     subscriber_id TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS charge_status_overrides (
+    subscriber_id TEXT PRIMARY KEY,
+    status_code TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS debits (

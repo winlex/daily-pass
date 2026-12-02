@@ -60,7 +60,7 @@ code { font-family: ui-monospace,SFMono-Regular,Menlo,monospace; }
       <button onclick="saveSettings()">Save config</button>
       <button class="ghost" onclick="loadState()">Refresh state</button>
     </div>
-    <p class="hint">A duplicate successful <code>externalTrxId</code> always returns E1337, whatever this setting says. Failed attempts may be retried with the same key.</p>
+    <p class="hint">By default a duplicate successful <code>externalTrxId</code> returns E1337. Selecting E1337 here forces it for new keys too. Failed attempts may be retried with the same key.</p>
   </section>
 
   <section class="card">
@@ -76,6 +76,29 @@ code { font-family: ui-monospace,SFMono-Regular,Menlo,monospace; }
       <button class="ghost" onclick="resetMock()">Reset mock data</button>
     </div>
     <p class="hint">The duplicate button sends two callbacks with the same timestamp. The service must accept both and never charge twice.</p>
+  </section>
+
+  <section class="card">
+    <h2>Per-subscriber charge status</h2>
+    <label for="overrideSubscriber">Subscriber</label>
+    <input id="overrideSubscriber" value="tel:1000000001" autocomplete="off">
+    <label for="overrideStatus">Response for this subscriber</label>
+    <select id="overrideStatus">
+      <option value="S1000">S1000 — success</option>
+      <option value="E1326">E1326 — insufficient balance (retryable)</option>
+      <option value="E1308">E1308 — permanent error</option>
+      <option value="E1337">E1337 — duplicate request</option>
+      <option value="E1318">E1318 — per-second limit (retryable)</option>
+    </select>
+    <div class="row">
+      <button onclick="setSubscriberStatus()">Set override</button>
+      <button class="ghost" onclick="clearSubscriberStatus()">Clear override</button>
+    </div>
+    <p class="hint">Overrides beat the global status. They are cleared by “Reset mock data”.</p>
+    <div class="log">
+      <h3>Active overrides</h3>
+      <ul id="overrideList"></ul>
+    </div>
   </section>
 </div>
 
@@ -146,6 +169,15 @@ function renderLists(state) {
     debitList.appendChild(li);
   }
   if (!debitList.children.length) debitList.innerHTML = '<li>No debit requests yet.</li>';
+
+  const overrideList = document.getElementById('overrideList');
+  overrideList.innerHTML = '';
+  for (const override of (state.charge_status_overrides || [])) {
+    const li = document.createElement('li');
+    li.textContent = override.subscriber_id + ' → ' + override.status_code;
+    overrideList.appendChild(li);
+  }
+  if (!overrideList.children.length) overrideList.innerHTML = '<li>No per-subscriber overrides.</li>';
 }
 
 async function saveSettings() {
@@ -156,6 +188,20 @@ async function saveSettings() {
   };
   const state = await call('/mock/settings', jsonOptions(body));
   if (state && state.sms) renderLists(state);
+}
+
+async function setSubscriberStatus() {
+  await call('/mock/subscriber-status', jsonOptions({
+    subscriberId: document.getElementById('overrideSubscriber').value.trim(),
+    chargeStatus: document.getElementById('overrideStatus').value
+  }));
+}
+
+async function clearSubscriberStatus() {
+  await call('/mock/subscriber-status', jsonOptions({
+    subscriberId: document.getElementById('overrideSubscriber').value.trim(),
+    chargeStatus: null
+  }));
 }
 
 function subscriberId() {

@@ -55,6 +55,11 @@ final class MockApp
                 return;
             }
 
+            if ($method === 'POST' && $path === '/mock/subscriber-status') {
+                $this->updateSubscriberStatus();
+                return;
+            }
+
             if ($method === 'GET' && $path === '/mock/state') {
                 $this->json($this->db->state());
                 return;
@@ -219,7 +224,7 @@ final class MockApp
                 ];
             }
 
-            $status = $this->db->chargeStatus();
+            $status = $this->db->chargeStatusFor($subscriberId);
             $referenceId = $status === 'S1000' ? (string) random_int(10_000_000, 99_999_999) : null;
             $internalTrxId = $status === 'S1000' ? (string) random_int(100_000_000_000_000, 999_999_999_999_999) : null;
             $detail = $this->detail($status);
@@ -310,6 +315,26 @@ final class MockApp
             $this->db->setSetting('charge_delay_ms', (string) $value);
         }
 
+        $this->json($this->db->state());
+    }
+
+    private function updateSubscriberStatus(): void
+    {
+        $body = $this->jsonBody();
+        $subscriberId = $this->subscriberId($body);
+
+        if (!array_key_exists('chargeStatus', $body) || $body['chargeStatus'] === null) {
+            $this->db->setChargeStatusOverride($subscriberId, null);
+            $this->json($this->db->state());
+            return;
+        }
+
+        $status = $body['chargeStatus'];
+        if (!is_string($status) || !in_array($status, Config::CHARGE_STATUSES, true)) {
+            throw new \InvalidArgumentException('chargeStatus is unsupported');
+        }
+
+        $this->db->setChargeStatusOverride($subscriberId, $status);
         $this->json($this->db->state());
     }
 

@@ -28,8 +28,8 @@ The local demo credentials are supplied through Compose environment variables an
 - **F3 Daily charging** — `POST /admin/run-daily` or `php bin/charge.php` charges every ACTIVE subscriber at most once per billing day. Success stores the transaction and sends a receipt with `referenceId`. `E1326`/`E1318` retry with backoff; `E1308` suspends; `E1337` is terminal duplicate.
 - **F4 Opt-out** — `POST /webhooks/mo` handles `STOP`, marks **INACTIVE before replying/calling the Platform**, sends a goodbye SMS, and ensures later charge runs skip the subscriber.
 - **F5 Status / audit** — `GET /api/subscribers/{subscriberId}` and `GET /api/finance/charges?msisdn=...&day=YYYY-MM-DD` expose state, charges and every attempt.
-- **Platform mock** — configurable debit status (`S1000`, `E1326`, `E1308`, `E1337`, `E1318`), debit idempotency, SMS inbox, subscription callbacks, and MO STOP injection.
-- **Tests** — 17 automated tests, including restart idempotency and a real two-process opt-out/charge race test.
+- **Platform mock** — configurable debit status (`S1000`, `E1326`, `E1308`, `E1337`, `E1318`), a per-subscriber status override, debit idempotency, SMS inbox, subscription callbacks, and MO STOP injection.
+- **Tests** — 18 fast unit tests plus 9 integration tests against the real `platform-mock` over HTTP, including restart idempotency and a real two-process opt-out/charge race test.
 
 ---
 
@@ -46,7 +46,8 @@ The local demo credentials are supplied through Compose environment variables an
 | `service/src/Database.php` | SQLite schema and `BEGIN IMMEDIATE` transaction helper |
 | `service/src/App.php` | HTTP routes, validation/error mapping, status and finance APIs |
 | `platform-mock/src/MockApp.php` | Configurable Platform endpoints, callbacks, MO STOP, mock state |
-| `service/tests/run.php` | 17 money-path tests, including the two-process race test |
+| `service/tests/run.php` | 18 fast money-path tests, including the two-process race test |
+| `service/tests/integration.php` | 9 integration tests that drive the real `platform-mock` over HTTP |
 
 ---
 
@@ -123,14 +124,26 @@ curl -sS -X POST http://localhost:8080/webhooks/subscription \
   -d "{\"applicationId\":\"APP_000123\",\"subscriberId\":\"tel:1000000001\",\"frequency\":\"DAILY\",\"status\":\"REGISTERED\",\"version\":\"1.0\",\"timeStamp\":\"$TS\"}"
 ```
 
-### 4. Insufficient balance (`E1326`) → retry/grace
+### Per-subscriber mock status (recommended for scenarios)
 
-Use a fresh subscriber and make the mock return `E1326`:
+`POST /mock/settings` changes the debit status for **every** subscriber. To exercise one subscriber without contaminating other `ACTIVE` subscribers, set a per-subscriber override instead:
 
 ```bash
-curl -sS -X POST http://localhost:8081/mock/settings \
+curl -sS -X POST http://localhost:8081/mock/subscriber-status \
   -H 'Content-Type: application/json' \
-  -d '{"chargeStatus":"E1326"}'
+  -d '{"subscriberId":"tel:1000000002","chargeStatus":"E1326"}'
+```
+
+The override wins over the global setting. Clear it with `"chargeStatus":null`; `POST /mock/reset` also clears every override. The mock UI exposes the same controls. The global setting remains available when you deliberately want to affect all subscribers at once.
+
+### 4. Insufficient balance (`E1326`) → retry/grace
+
+Use a fresh subscriber and give that subscriber an `E1326` override:
+
+```bash
+curl -sS -X POST http://localhost:8081/mock/subscriber-status \
+  -H 'Content-Type: application/json' \
+  -d '{"subscriberId":"tel:1000000002","chargeStatus":"E1326"}'
 
 curl -sS -X POST http://localhost:8080/api/opt-in \
   -H 'Content-Type: application/json' \
@@ -142,12 +155,12 @@ curl -sS -X POST http://localhost:8080/admin/run-daily \
   -d '{}'
 ```
 
-Expected: charge status `RETRY_SCHEDULED`, subscriber remains `ACTIVE` (grace), no receipt. The next retry is at least `RETRY_BACKOFF_SECONDS` (default `5,15,45`) away; a re-run before then is skipped. After top-up, force the demo retry with the **same** `externalTrxId`:
+Expected: charge status `RETRY_SCHEDULED`, subscriber remains `ACTIVE` (grace), no receipt. The next retry is at least `RETRY_BACKOFF_SECONDS` (default `5,15,45`) away; a re-run before then is skipped. After top-up, clear that subscriber's override and force the demo retry with the **same** `externalTrxId`:
 
 ```bash
-curl -sS -X POST http://localhost:8081/mock/settings \
+curl -sS -X POST http://localhost:8081/mock/subscriber-status \
   -H 'Content-Type: application/json' \
-  -d '{"chargeStatus":"S1000"}'
+  -d '{"subscriberId":"tel:1000000002","chargeStatus":null}'
 
 curl -sS -X POST 'http://localhost:8080/admin/run-daily?force_retry=1' \
   -H 'X-Admin-Token: local-admin-token' \
@@ -159,12 +172,12 @@ Expected: one successful charge, one receipt, two audited attempts with the same
 
 ### 5. Permanent error (`E1308`) → suspend
 
-Use a fresh subscriber:
+Use a fresh subscriber with an `E1308` override:
 
 ```bash
-curl -sS -X POST http://localhost:8081/mock/settings \
+curl -sS -X POST http://localhost:8081/mock/subscriber-status \
   -H 'Content-Type: application/json' \
-  -d '{"chargeStatus":"E1308"}'
+  -d '{"subscriberId":"tel:1000000003","chargeStatus":"E1308"}'
 
 curl -sS -X POST http://localhost:8080/api/opt-in \
   -H 'Content-Type: application/json' \
@@ -179,6 +192,18 @@ curl -sS 'http://localhost:8080/api/subscribers/tel%3A1000000003'
 ```
 
 Expected: subscriber `SUSPENDED`, charge `PERMANENT_FAILED`, no retry and no receipt. A later job run skips the subscriber.
+
+`SUSPENDED` is still a live Platform subscription. Sending `STOP` now marks the subscriber `INACTIVE`, calls the Platform opt-out (`action:"0"`), and sends one goodbye SMS:
+
+```bash
+curl -sS -X POST http://localhost:8081/mock/mo \
+  -H 'Content-Type: application/json' \
+  -d '{"subscriberId":"tel:1000000003","message":"STOP"}'
+
+curl -sS 'http://localhost:8080/api/subscribers/tel%3A1000000003'
+```
+
+Expected: `INACTIVE`, Platform subscription `UNREGISTERED`, one goodbye SMS, and no later charge.
 
 ### 6. STOP → never charged again
 
@@ -214,13 +239,26 @@ Expected: status `INACTIVE`, platform subscription `UNREGISTERED`, one goodbye S
 
 ### 7. `E1337` duplicate response (optional)
 
-Set the mock to `E1337`, opt in a fresh subscriber, and run the job. The charge becomes `DUPLICATE`, is not retried, and produces no second receipt. This is the terminal safety net if a previous Platform success was lost before our DB commit.
+Give a fresh subscriber an `E1337` override, opt in, and run the job. The charge becomes `DUPLICATE`, is not retried, and produces no second receipt. This is the terminal safety net if a previous Platform success was lost before our DB commit.
+
+```bash
+curl -sS -X POST http://localhost:8081/mock/subscriber-status \
+  -H 'Content-Type: application/json' \
+  -d '{"subscriberId":"tel:1000000005","chargeStatus":"E1337"}'
+```
+
+By default the mock also returns `E1337` on its own when the same `externalTrxId` already succeeded. The override forces `E1337` even for a brand-new key, which makes this scenario easy to reproduce.
 
 ---
 
 ## Automated tests
 
-The tests use an in-memory fake carrier and temporary SQLite databases; they do not depend on the running mock.
+There are two suites:
+
+1. **Fast unit tests** (`tests/run.php`) use an in-memory fake carrier and temporary SQLite databases; they do not depend on the running mock.
+2. **Integration tests** (`tests/integration.php`) use the real `platform-mock` over HTTP, including its debit idempotency, SMS inbox and subscription state.
+
+Run the fast suite:
 
 ```bash
 docker compose run --rm service php tests/run.php
@@ -232,7 +270,21 @@ or, while the stack is running:
 docker compose exec service php tests/run.php
 ```
 
-Coverage:
+Run the integration suite while the stack is running (it needs `platform-mock` reachable from the service container):
+
+```bash
+docker compose exec service php tests/integration.php
+```
+
+The integration suite calls `POST /mock/reset` before and after the run, so it wipes mock demo data. It does not touch the service's persistent database because it uses temporary SQLite files.
+
+Run both suites in one command while the stack is up:
+
+```bash
+docker compose exec service sh -c 'php tests/run.php && php tests/integration.php'
+```
+
+Coverage of the fast suite:
 
 1. daily job re-run charges once and sends one receipt;
 2. a lost receipt is repaired on the next run without a second charge;
@@ -250,9 +302,12 @@ Coverage:
 14. malformed MSISDN is rejected before the Platform call;
 15. `E1318` is classified as retryable, not permanent;
 16. amount validation accepts exactly 2 decimals and rejects junk;
-17. idempotency key is deterministic per subscriber/day and not attempt-scoped.
+17. idempotency key is deterministic per subscriber/day and not attempt-scoped;
+18. `STOP` on a `SUSPENDED` subscriber still syncs the Platform opt-out and sends goodbye.
 
 The concurrency test starts a second PHP process and uses the real SQLite file, not a mock of the lock.
+
+The integration suite covers the same money path against the real mock: opt-in + welcome, one charge with `referenceId`, `E1326` retry with the same key, `E1308` suspension, terminal `E1337`, per-subscriber override isolation, duplicate webhook, `STOP`, and `STOP` from `SUSPENDED`.
 
 The same job is also available from the CLI:
 
@@ -335,7 +390,7 @@ The lock is what closes the opt-out race. A STOP either waits for the in-flight 
 | `MOCK_CHARGE_STATUS` | `S1000` | Initial mock debit status |
 | `MOCK_AUTO_PUSH` | `true` | Push subscription callbacks to the service |
 
-The mock also has runtime settings: status, callback auto-push, and debit delay. Use its UI or `POST /mock/settings`. It returns `E1337` only when the same `externalTrxId` already succeeded; a previous non-success may be retried with the same key (the assignment explicitly calls that out as an intentional logical retry).
+The mock has global runtime settings: status, callback auto-push, and debit delay. Use its UI or `POST /mock/settings`. Use `POST /mock/subscriber-status` for a per-subscriber override so one scenario does not change every `ACTIVE` subscriber. By default the mock returns `E1337` only when the same `externalTrxId` already succeeded; setting `chargeStatus` to `E1337` (globally or for one subscriber) forces it for a new key too. A previous non-success may be retried with the same key (the assignment explicitly calls that out as an intentional logical retry).
 
 ---
 

@@ -20,6 +20,8 @@ The mock deliberately returns `E1337` only when the same key previously succeede
 
 Subscription webhooks are idempotent by a hash of the full event payload and never call Direct Debit. A replayed event returns `S1000` and changes nothing. Events with an older `timeStamp` cannot resurrect an older state. SMS uses a unique dedupe key per logical message (`welcome`, `receipt:{chargeId}`, `goodbye:{cycle}`), so duplicate webhooks/job re-runs cannot produce duplicate receipts. A later job run also repairs a receipt that was never claimed after the charge committed. The remaining trade-off is at-most-once, not exactly-once: a crash after claiming an SMS but before the carrier answers can lose that SMS. I chose a possible missing receipt over a duplicate charge or duplicate receipt; a production system would add an outbox/retry worker.
 
+`SUSPENDED` is still a live Platform subscription, so `STOP` from a suspended subscriber follows the same opt-out path as `ACTIVE`: the local state becomes `INACTIVE`, the Platform receives `action:"0"`, and one goodbye SMS is sent. Without that, a suspended subscriber could stop locally while remaining `REGISTERED` on the Platform.
+
 ## Storage and infrastructure
 
 SQLite is intentional for a zero-install `docker compose up` demo: no external DB container, no migrations service, no credentials to bootstrap. It is not the production choice. The schema and repository/service boundaries are small enough to swap for Postgres. The built-in PHP server with `PHP_CLI_SERVER_WORKERS=4` is also demo infrastructure, not a production web server.
@@ -32,7 +34,7 @@ Credentials are required env vars in PHP; Compose supplies local-only demo value
 
 - No reconciliation call for a lost `S1000` reference (not in the supplied contract).
 - SMS is at-most-once, not retried by an outbox.
-- One global mock debit status, not per-subscriber scripting.
+- The mock has global settings plus per-subscriber status overrides; it is still not a full scriptable scenario engine.
 - Opt-out is committed locally before the Platform call. If that call fails, the subscriber stays `INACTIVE` with `optout_sync_pending`, but the sync is retried by the next STOP, not by a background worker.
 - Admin endpoints and the status/finance views have no real auth.
 - SQLite serializes all writers while a debit is in flight, so throughput is intentionally low.

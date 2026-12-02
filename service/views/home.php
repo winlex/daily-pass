@@ -49,7 +49,7 @@ footer { margin-top:22px; color:var(--muted); font-size:13px; }
       <button class="danger" onclick="stop()">Send STOP</button>
       <button class="secondary" onclick="status()">Status</button>
     </div>
-    <p class="hint">STOP goes through the mock's MO webhook, the same path a real SMS uses.</p>
+    <p class="hint">STOP is delivered to the service MO webhook, the same path a real SMS uses. The mock UI can drive the Platform-side MO STOP.</p>
   </section>
 
   <section class="card">
@@ -71,7 +71,7 @@ footer { margin-top:22px; color:var(--muted); font-size:13px; }
   <pre id="out">Ready.</pre>
 </section>
 
-<footer>F1 opt-in · F2 webhook · F3 daily charging · F4 STOP · F5 status. Money-critical paths are covered by <code>tests/run.php</code>.</footer>
+<footer>F1 opt-in · F2 webhook · F3 daily charging · F4 STOP · F5 status. Money-critical paths are covered by <code>tests/run.php</code> and <code>tests/integration.php</code>.</footer>
 </main>
 <script>
 const APP_ID = <?= json_encode($applicationId, JSON_UNESCAPED_SLASHES) ?>;

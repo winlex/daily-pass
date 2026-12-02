@@ -309,6 +309,30 @@ $tests['F4: STOP marks INACTIVE before a stale job can charge'] = static functio
     });
 };
 
+$tests['F4: STOP on a SUSPENDED subscriber syncs the Platform opt-out and sends goodbye'] = static function (): void {
+    withContext(static function (TestContext $ctx): void {
+        $ctx->subscriptionService->optIn('tel:1000000014');
+        $ctx->carrier->defaultDebitStatus = 'E1308';
+        $ctx->dailyChargeJob->run('2026-12-01');
+
+        assertSame(SubscriberStatus::SUSPENDED, $ctx->subscribers->find('tel:1000000014')['status'], 'E1308 must suspend the subscriber');
+
+        $result = $ctx->subscriptionService->optOutByUser('tel:1000000014');
+
+        assertSame(SubscriberStatus::INACTIVE, $result['status'], 'STOP must mark a suspended subscriber INACTIVE');
+        assertSame(true, $result['platform_synced'], 'Platform opt-out must be synced for a suspended subscriber');
+        assertCount(1, array_filter($ctx->carrier->subscriptionCalls, static fn (array $c): bool => $c['action'] === '0'), 'platform opt-out must be called');
+        $goodbyes = array_values(array_filter(
+            $ctx->carrier->sms,
+            static fn (array $sms): bool => str_contains($sms['message'], 'cancelled'),
+        ));
+        assertCount(1, $goodbyes, 'one goodbye SMS expected');
+
+        $ctx->dailyChargeJob->run('2026-12-01');
+        assertCount(1, $ctx->carrier->debits, 'no charge after STOP on a suspended subscriber');
+    });
+};
+
 $tests['Masked subscriberId is treated as an opaque stable alias'] = static function (): void {
     withContext(static function (TestContext $ctx): void {
         $masked = 'tel:masked-7f3a9c';
