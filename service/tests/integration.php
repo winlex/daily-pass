@@ -164,9 +164,21 @@ function mockState(): array
     return mockRequest('GET', '/mock/state');
 }
 
-function mockReset(): void
+/**
+ * @param bool $deterministic Pin mock settings that keep the tests
+ *                            deterministic (auto-push off). The final cleanup
+ *                            passes false so the mock ends on its configured
+ *                            defaults (MOCK_AUTO_PUSH etc.), not on test pins.
+ */
+function mockReset(bool $deterministic = true): void
 {
     mockRequest('POST', '/mock/reset');
+    if (!$deterministic) {
+        // POST /mock/reset re-seeds settings from the mock's environment,
+        // restoring whatever MOCK_AUTO_PUSH / MOCK_CHARGE_STATUS were configured.
+        return;
+    }
+
     mockRequest('POST', '/mock/settings', [
         'chargeStatus' => 'S1000',
         'autoPush' => false,
@@ -554,9 +566,11 @@ foreach ($tests as $name => $test) {
     }
 }
 
-// Leave the mock clean for the next demo/test run.
+// Leave the mock clean for the next demo/test run: wipe demo data and restore
+// the configured defaults (auto-push back to MOCK_AUTO_PUSH, status to
+// MOCK_CHARGE_STATUS) so README scenario 1 works again after the test run.
 try {
-    mockReset();
+    mockReset(false);
 } catch (Throwable $exception) {
     $failures++;
     fwrite(STDERR, 'Could not reset mock after integration tests: ' . $exception->getMessage() . "\n");

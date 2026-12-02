@@ -8,7 +8,7 @@ Everything runs with one command:
 docker compose up
 ```
 
-Compose builds the images on first run; `--build` is only needed to force a rebuild after a Dockerfile change. No PHP, Composer or database is required on the host.
+Compose builds the images on first run; rebuild with `--build` after any change to `service/` or `platform-mock/` source — the code is baked into the images (nothing is bind-mounted). No PHP, Composer or database is required on the host.
 
 | Piece | URL |
 |---|---|
@@ -276,7 +276,7 @@ Run the integration suite while the stack is running (it needs `platform-mock` r
 docker compose exec service php tests/integration.php
 ```
 
-The integration suite calls `POST /mock/reset` before and after the run, so it wipes mock demo data. It does not touch the service's persistent database because it uses temporary SQLite files.
+The integration suite calls `POST /mock/reset` before and after the run, so it wipes mock demo data. During tests it also pins `autoPush:false` for determinism; the final reset restores the mock's configured defaults (`MOCK_AUTO_PUSH`, `MOCK_CHARGE_STATUS`), so scenario 1 below still auto-pushes `REGISTERED` after a test run. It does not touch the service's persistent database because it uses temporary SQLite files.
 
 Run both suites in one command while the stack is up:
 
