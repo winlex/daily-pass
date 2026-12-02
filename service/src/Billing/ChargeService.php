@@ -64,9 +64,12 @@ final class ChargeService
                     return [
                         'outcome' => 'skipped',
                         'reason' => 'already_terminal',
+                        'charge_id' => (int) $charge['id'],
                         'charge_status' => $charge['status'],
                         'reference_id' => $charge['reference_id'],
                         'external_trx_id' => $charge['external_trx_id'],
+                        'amount' => $charge['amount'],
+                        'currency' => $charge['currency'],
                     ];
                 }
 
@@ -164,15 +167,26 @@ final class ChargeService
             return $this->applyResponse($subscriberId, $charge, $attemptNo, $now, $response);
         });
 
-        if (($result['outcome'] ?? null) === 'charged') {
-            $referenceId = (string) $result['reference_id'];
+        // The receipt is at-most-once per charge id. Sending it after the money
+        // transaction means an SMS failure can never roll back a charge. The
+        // terminal-success branch also lets a later job re-run repair a receipt
+        // that was lost because the process died after committing the charge.
+        $sendReceipt = ($result['outcome'] ?? null) === 'charged'
+            || (
+                ($result['outcome'] ?? null) === 'skipped'
+                && ($result['charge_status'] ?? null) === ChargeStatus::SUCCESS
+                && ($result['reference_id'] ?? null) !== null
+                && ($result['reference_id'] ?? '') !== ''
+            );
+
+        if ($sendReceipt) {
             $this->sms->receipt(
                 $subscriberId,
                 (int) $result['charge_id'],
                 $billingDay,
                 (string) $result['amount'],
                 (string) $result['currency'],
-                $referenceId,
+                (string) $result['reference_id'],
             );
         }
 

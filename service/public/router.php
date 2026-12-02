@@ -2,12 +2,7 @@
 
 declare(strict_types=1);
 
-$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-if (is_string($path) && $path !== '/') {
-    $candidate = __DIR__ . $path;
-    if (is_file($candidate)) {
-        return false;
-    }
-}
-
+// There are no static assets: every request goes through the application so the
+// same validation and JSON error handling applies. The built-in server also uses
+// this file as its single entry point.
 require __DIR__ . '/index.php';

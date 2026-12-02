@@ -94,6 +94,24 @@ $tests['F3: re-running the daily job charges exactly once and sends one receipt'
     });
 };
 
+$tests['F3: a receipt lost after commit is repaired on the next run without a second charge'] = static function (): void {
+    withContext(static function (TestContext $ctx): void {
+        $ctx->subscriptionService->optIn('tel:1000000013');
+        $ctx->dailyChargeJob->run('2026-12-01');
+        assertCount(1, $ctx->carrier->debits, 'first run should charge once');
+
+        // Simulate a process crash after the charge committed but before the SMS
+        // was claimed: the money row exists, the receipt row does not.
+        $ctx->database->pdo()->exec("DELETE FROM sms_log WHERE kind = 'RECEIPT'");
+        $ctx->carrier->sms = [];
+
+        $rerun = $ctx->dailyChargeJob->run('2026-12-01');
+        assertSame(0, $rerun['charged'], 'repair run must not charge again');
+        assertCount(1, $ctx->carrier->debits, 'repair run must not reach Direct Debit');
+        assertCount(1, $ctx->carrier->receiptMessages(), 'the missing receipt should be sent once');
+    });
+};
+
 $tests['F2: duplicate/subsequent REGISTERED webhooks never create a charge'] = static function (): void {
     withContext(static function (TestContext $ctx): void {
         $payload = DailyPass\Tests\webhookPayload('REGISTERED');

@@ -218,10 +218,11 @@ final class App
         }
         unset($charge);
 
-        $success = null;
+        $settled = null;
         foreach ($charges as $charge) {
-            if ($charge['status'] === 'SUCCESS') {
-                $success = $charge;
+            $hasReference = isset($charge['reference_id']) && $charge['reference_id'] !== null && $charge['reference_id'] !== '';
+            if ($charge['status'] === 'SUCCESS' || ($charge['status'] === 'DUPLICATE' && $hasReference)) {
+                $settled = $charge;
                 break;
             }
         }
@@ -229,8 +230,8 @@ final class App
         $this->json([
             'subscriber_id' => $subscriberId,
             'billing_day' => $day,
-            'charged' => $success !== null,
-            'reference_id' => $success['reference_id'] ?? null,
+            'charged' => $settled !== null,
+            'reference_id' => $settled['reference_id'] ?? null,
             'charges' => $charges,
         ]);
     }
